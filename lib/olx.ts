@@ -1,4 +1,5 @@
 import { unstable_cache } from "next/cache"
+import savedSnapshot from "@/data/olx-snapshot.json"
 
 // Reads the dealership's active listings from OLX.ba so the website always
 // mirrors what is published there. Server-only: called from pages/route
@@ -220,7 +221,29 @@ const getListing = unstable_cache(
   { revalidate: DETAIL_REVALIDATE_SECONDS, tags: ["olx", OLX_DETAIL_TAG] }
 )
 
+// Fallback for builds only: if OLX is down or rate-limits us while the site is being built
+// (Vercel or VPS), use the cars saved by `node scripts/update-olx-snapshot.mjs` instead of
+// failing the build. At runtime we keep throwing, so the last good live pages stay up and
+// the next refresh replaces the fallback with live data.
 async function fetchSnapshot(): Promise<{ cars: Car[]; fetchedAt: number }> {
+  try {
+    return await fetchLive()
+  } catch (err) {
+    if (process.env.NEXT_PHASE !== "phase-production-build" || !savedSnapshot.listings?.length) throw err
+    console.warn(`OLX unavailable during build (${String(err)}); using data/olx-snapshot.json from ${savedSnapshot.fetchedAt}`)
+    return { cars: getSavedCars(), fetchedAt: Date.parse(savedSnapshot.fetchedAt) || 0 }
+  }
+}
+
+/** Cars from data/olx-snapshot.json — last resort for things that cannot show an older
+ *  cached copy (e.g. the per-request sitemap) when OLX is unreachable. */
+export function getSavedCars(): Car[] {
+  return ((savedSnapshot.listings ?? []) as (OlxListing & { date?: number })[])
+    .map((l) => ({ ...toCar(l), listedAt: (l.date || 0) * 1000 }))
+    .sort((a, b) => b.listedAt - a.listedAt)
+}
+
+async function fetchLive(): Promise<{ cars: Car[]; fetchedAt: number }> {
   const first = await olx<OlxListPage>(`/users/${SHOP}/listings?page=1`)
   const rest = await Promise.all(
     Array.from({ length: Math.max(0, first.meta.last_page - 1) }, (_, i) =>
