@@ -7,8 +7,10 @@ import { SITE_URL } from "@/lib/site"
 export const dynamic = "force-dynamic"
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  // If OLX is unreachable right now, list the saved cars rather than failing.
-  const cars = await getCars().catch(() => getSavedCars())
+  // Never make Google wait: if the live list is not ready within 8 s (OLX slow or down),
+  // list the saved cars instead of timing out.
+  const timeout = new Promise<never>((_, reject) => setTimeout(() => reject(new Error("timeout")), 8000))
+  const cars = await Promise.race([getCars(), timeout]).catch(() => getSavedCars())
   const pages: MetadataRoute.Sitemap = [
     { url: `${SITE_URL}/`, changeFrequency: "daily", priority: 1 },
     { url: `${SITE_URL}/inventory`, changeFrequency: "daily", priority: 0.9 },

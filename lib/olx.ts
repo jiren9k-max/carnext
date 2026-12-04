@@ -84,16 +84,26 @@ type OlxListPage = {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 /** GET from the OLX API. OLX allows 60 requests/minute; on 429 wait as long as it asks. */
+const isBuild = () => process.env.NEXT_PHASE === "phase-production-build"
+
 async function olx<T>(path: string, attempt = 0): Promise<T> {
   const res = await fetch(`${API}${path}`, {
     headers: { Accept: "application/json", "User-Agent": "CarNext website (carnextsarajevo.com)" },
     // Results are cached by unstable_cache below; never cache individual calls.
     cache: "no-store",
+    // Never let a visitor's request hang on OLX.
+    signal: AbortSignal.timeout(isBuild() ? 60_000 : 10_000),
   })
-  if ((res.status === 429 || res.status >= 500) && attempt < 3) {
-    const retryAfter = Number(res.headers.get("retry-after")) * 1000
-    await sleep(Math.min(retryAfter || 2000 * 2 ** attempt, 65_000))
-    return olx<T>(path, attempt + 1)
+  if (res.status === 429 || res.status >= 500) {
+    // A build can afford to wait as long as OLX asks. A visitor cannot: retry once
+    // briefly, then give up so the site serves its last good pages instead.
+    const maxAttempts = isBuild() ? 3 : 1
+    const maxWait = isBuild() ? 65_000 : 3_000
+    const wait = Number(res.headers.get("retry-after")) * 1000 || 2000 * 2 ** attempt
+    if (attempt < maxAttempts && wait <= maxWait) {
+      await sleep(wait)
+      return olx<T>(path, attempt + 1)
+    }
   }
   if (!res.ok) throw new Error(`OLX ${path} → ${res.status}`)
   return res.json() as Promise<T>
@@ -221,18 +231,45 @@ const getListing = unstable_cache(
   { revalidate: DETAIL_REVALIDATE_SECONDS, tags: ["olx", OLX_DETAIL_TAG] }
 )
 
-// Fallback for builds only: if OLX is down or rate-limits us while the site is being built
-// (Vercel or VPS), use the cars saved by `node scripts/update-olx-snapshot.mjs` instead of
-// failing the build. At runtime we keep throwing, so the last good live pages stay up and
-// the next refresh replaces the fallback with live data.
-async function fetchSnapshot(): Promise<{ cars: Car[]; fetchedAt: number }> {
+type Snapshot = { cars: Car[]; fetchedAt: number }
+
+// Last list successfully fetched by this server process. If OLX fails later, pages are
+// built from this instead of erroring (and it keeps its old fetchedAt, so the scheduled
+// refresh still sees it as outdated and retries).
+let lastGood: Snapshot | null = null
+
+// Single-flight: when the cached list expires, many page requests can arrive at once.
+// They all share one OLX fetch instead of each starting its own (which got us rate-limited).
+let inflight: Promise<Snapshot> | null = null
+
+function fetchSnapshot(): Promise<Snapshot> {
+  inflight ??= fetchSnapshotOnce().finally(() => {
+    inflight = null
+  })
+  return inflight
+}
+
+async function fetchSnapshotOnce(): Promise<Snapshot> {
   try {
-    return await fetchLive()
+    return await fetchLiveAndRemember()
   } catch (err) {
-    if (process.env.NEXT_PHASE !== "phase-production-build" || !savedSnapshot.listings?.length) throw err
-    console.warn(`OLX unavailable during build (${String(err)}); using data/olx-snapshot.json from ${savedSnapshot.fetchedAt}`)
+    // Fallbacks, best first: the last good live list, then data/olx-snapshot.json
+    // (saved with `node scripts/update-olx-snapshot.mjs`). Only error if we have neither.
+    if (lastGood) {
+      console.warn(`OLX unavailable (${String(err)}); using the last good list from ${new Date(lastGood.fetchedAt).toISOString()}`)
+      return lastGood
+    }
+    if (!savedSnapshot.listings?.length) throw err
+    console.warn(`OLX unavailable (${String(err)}); using data/olx-snapshot.json from ${savedSnapshot.fetchedAt}`)
     return { cars: getSavedCars(), fetchedAt: Date.parse(savedSnapshot.fetchedAt) || 0 }
   }
+}
+
+/** Fetches the list live from OLX (throws if OLX fails) and remembers it as the last good list. */
+export async function fetchLiveAndRemember(): Promise<Snapshot> {
+  const snapshot = await fetchLive()
+  lastGood = snapshot
+  return snapshot
 }
 
 /** Cars from data/olx-snapshot.json — last resort for things that cannot show an older
