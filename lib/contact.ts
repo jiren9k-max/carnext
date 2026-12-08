@@ -13,6 +13,7 @@ export const contact = {
   ],
   facebook: "https://www.facebook.com/carnextsarajevo",
   instagram: "https://www.instagram.com/carnextsarajevo/",
+  olx: "https://carnextsarajevo.olx.ba",
 }
 
 const mapsQuery = encodeURIComponent(`CarNext, ${contact.street}, ${contact.city}`)

@@ -13,9 +13,15 @@ const quickLinks = [
   { href: "/contact", label: "Kontakt" },
 ]
 
+// OLX has no icon in the icon set; the wordmark fits the same round button.
+function OlxIcon() {
+  return <span className="text-[11px] font-extrabold leading-none tracking-tight">OLX</span>
+}
+
 const socialLinks = [
   { label: "Facebook", href: contact.facebook, icon: FaFacebookF },
   { label: "Instagram", href: contact.instagram, icon: FaInstagram },
+  { label: "Naši oglasi na OLX.ba", href: contact.olx, icon: OlxIcon },
 ]
 
 const heading = "text-caption font-semibold text-white/50"
@@ -46,6 +52,7 @@ export function Footer() {
                   target="_blank"
                   rel="noopener noreferrer"
                   aria-label={s.label}
+                  title={s.label}
                   className="flex size-10 items-center justify-center rounded-full border border-white/15 text-white/60 transition-colors hover:border-primary/60 hover:text-primary"
                 >
                   <s.icon className="size-4" />

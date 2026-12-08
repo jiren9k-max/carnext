@@ -89,7 +89,7 @@ const dealerJsonLd = {
     { "@type": "OpeningHoursSpecification", dayOfWeek: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"], opens: "09:00", closes: "17:00" },
     { "@type": "OpeningHoursSpecification", dayOfWeek: "Saturday", opens: "09:00", closes: "14:00" },
   ],
-  sameAs: [contact.facebook, contact.instagram, "https://olx.ba/shops/CarNextSarajevo"],
+  sameAs: [contact.facebook, contact.instagram, contact.olx],
 };
 
 export default function RootLayout({
